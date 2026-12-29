@@ -15,6 +15,7 @@ nltk_data_path = os.path.join(os.path.dirname(__file__), 'nltk_data')
 nltk.data.path.append(nltk_data_path)
 
 # Initialize app
+web_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'frontend', 'build', 'web'))
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
 
@@ -54,9 +55,9 @@ if 'Processed_Text' not in df.columns:
 # Main route for API
 @app.route('/predict', methods=['POST'])
 def predict():
-    # Expect a JSON with 3 answers
-    answers = request.json.get("answers")
-    if not answers or not isinstance(answers, list) or len(answers) != 3:
+    payload = request.get_json(silent=True) or {}
+    answers = payload.get("answers")
+    if not isinstance(answers, list) or len(answers) != 3 or any(not isinstance(answer, str) or not answer.strip() for answer in answers):
         return jsonify({"error": "Please provide answers to all 3 questions."}), 400
 
     dataset_vecs = vectorizer.transform(df['Processed_Text'])
@@ -98,14 +99,26 @@ def predict():
 
 from flask import send_from_directory
 
-@app.route('/')
-def serve_flutter_app():
-    return send_from_directory('../frontend/build/web', 'index.html')
+@app.get('/health')
+def health():
+    return jsonify({"status": "ok"})
 
-@app.route('/<path:path>')
-def serve_static_file(path):
-    return send_from_directory('../frontend/build/web', path)
+@app.get('/', defaults={'path': ''})
+@app.get('/<path:path>')
+def serve_flutter_app(path):
+    # Keep API routes explicit and allow Flutter's client-side routes to load.
+    if path == 'predict' or path.startswith('predict/'):
+        return jsonify({"error": "Not found"}), 404
+    requested_file = os.path.join(web_root, path)
+    if path and os.path.isfile(requested_file):
+        return send_from_directory(web_root, path)
+    if path and os.path.splitext(path)[1]:
+        return jsonify({"error": "Not found"}), 404
+    index_file = os.path.join(web_root, 'index.html')
+    if os.path.isfile(index_file):
+        return send_from_directory(web_root, 'index.html')
+    return jsonify({"error": "Web app build is missing"}), 503
 
 # Run the app
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
+    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', '5000')))

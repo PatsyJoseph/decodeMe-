@@ -136,19 +136,23 @@ class _GameScreenState extends State<GameScreen>
     List<String> answers,
   ) async {
     try {
-      const bool isProduction = bool.fromEnvironment('dart.vm.product');
-
-      const String baseUrl =
-          isProduction
-              ? 'https://decodeme-nlp-project.onrender.com'
-              : 'http://127.0.0.1:5000'; // your model server URL
+      const configuredBaseUrl = String.fromEnvironment('API_BASE_URL');
+      const isProduction = bool.fromEnvironment('dart.vm.product');
+      final baseUrl =
+          configuredBaseUrl.isNotEmpty
+              ? configuredBaseUrl
+              : isProduction
+              ? Uri.base.origin
+              : 'http://127.0.0.1:5000';
 
       final url = Uri.parse('$baseUrl/predict'); // your model server URL
-      final response = await http.post(
-        url,
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({'answers': answers}),
-      );
+      final response = await http
+          .post(
+            url,
+            headers: {'Content-Type': 'application/json'},
+            body: json.encode({'answers': answers}),
+          )
+          .timeout(const Duration(seconds: 30));
       if (response.statusCode == 200) {
         return json.decode(response.body);
       } else {

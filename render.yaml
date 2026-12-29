@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: decode-me-app
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
