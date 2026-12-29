@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
-import 'result_screen.dart';
-import 'startpage.dart'; // Make sure you have this screen implemented
-// import 'package:http/http.dart' as http;
+import 'startpage.dart';
 
 class GameScreen extends StatefulWidget {
   const GameScreen({super.key});
@@ -12,8 +10,7 @@ class GameScreen extends StatefulWidget {
   State<GameScreen> createState() => _GameScreenState();
 }
 
-class _GameScreenState extends State<GameScreen>
-    with SingleTickerProviderStateMixin {
+class _GameScreenState extends State<GameScreen> {
   final List<String> _questions = [
     "Which activity do you enjoy most?",
     "What tool do you use the most?",
@@ -25,53 +22,30 @@ class _GameScreenState extends State<GameScreen>
   int _currentQuestion = 0;
   final TextEditingController _controller = TextEditingController();
 
-  late AnimationController _logoAnimationController;
-  late Animation<double> _logoScaleAnimation;
-  late Animation<double> _logoOpacityAnimation;
-
-  bool _showChat = false;
+  bool _showChat = true;
+  bool _isThinking = false;
+  bool _isComplete = false;
+  bool _canRetry = false;
 
   @override
   void initState() {
     super.initState();
-
-    _logoAnimationController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
+    _addBotMessage(
+      'Hi, I’m DecodeMe. I’ll chat with you about what you enjoy, then suggest an ICT career direction. ${_questions[_currentQuestion]}',
     );
-
-    _logoScaleAnimation = Tween<double>(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(parent: _logoAnimationController, curve: Curves.easeOut),
-    );
-
-    _logoOpacityAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _logoAnimationController,
-        curve: const Interval(0.0, 0.7, curve: Curves.easeIn),
-      ),
-    );
-
-    _logoAnimationController.forward();
-
-    _logoAnimationController.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
-        setState(() {
-          _showChat = true;
-        });
-        _addBotMessage(_questions[_currentQuestion]);
-      }
-    });
   }
 
   Future<void> _addBotMessage(String message) async {
+    final messageIndex = _messages.length;
     setState(() {
-      _messages.add({'type': 'bot', 'text': ''}); // placeholder
+      _messages.add({'type': 'bot', 'text': ''});
     });
 
     for (int i = 0; i <= message.length; i++) {
       await Future.delayed(const Duration(milliseconds: 25));
+      if (!mounted) return;
       setState(() {
-        _messages[_messages.length - 1]['text'] = message.substring(0, i);
+        _messages[messageIndex]['text'] = message.substring(0, i);
       });
     }
   }
@@ -81,6 +55,11 @@ class _GameScreenState extends State<GameScreen>
   }
 
   Future<void> _submitAnswer() async {
+    if (_isThinking || _isComplete) return;
+    if (_canRetry) {
+      await _getRecommendation();
+      return;
+    }
     final answer = _controller.text.trim();
     if (answer.isEmpty) return;
 
@@ -90,46 +69,48 @@ class _GameScreenState extends State<GameScreen>
       _controller.clear();
     });
 
-    Future.delayed(const Duration(milliseconds: 300), () async {
-      if (_currentQuestion < _questions.length - 1) {
-        _currentQuestion++;
-        await _addBotMessage(_questions[_currentQuestion]);
-      } else {
-        // Call backend model here instead of local logic
-        final predictionData = await _fetchModelPrediction(_answers);
-        if (predictionData == null) {
-          // Show error message in chat or fallback
-          await _addBotMessage(
-            "Sorry, failed to get recommendation from server.",
-          );
-        } else {
-          // Extract final recommendation from server response
-          final archetype = predictionData['final_subfield'] ?? "Unknown";
-          final recommendedJob = predictionData['recommended_job'] ?? "N/A";
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    if (_currentQuestion < _questions.length - 1) {
+      _currentQuestion++;
+      await _addBotMessage(_questions[_currentQuestion]);
+    } else {
+      await _getRecommendation();
+    }
+  }
 
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder:
-                  (context) => ResultScreen(
-                    archetypeResult: archetype,
-                    questions: _questions,
-                    answers: _answers,
-                    recommendedJob: recommendedJob,
-                    onRestart: () {
-                      Navigator.pushReplacement(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const GameScreen(),
-                        ),
-                      );
-                    },
-                  ),
-            ),
-          );
-        }
-      }
+  Future<void> _getRecommendation() async {
+    setState(() {
+      _isThinking = true;
+      _canRetry = false;
+      _messages.add({'type': 'bot', 'text': 'Let me think that through…'});
     });
+    final thinkingMessageIndex = _messages.length - 1;
+    final predictionData = await _fetchModelPrediction(_answers);
+    if (!mounted) return;
+
+    setState(() {
+      _isThinking = false;
+      if (predictionData == null) {
+        _messages[thinkingMessageIndex]['text'] =
+            'I couldn’t reach my career matching service. Tap the arrow to try again.';
+        _canRetry = true;
+        return;
+      }
+
+      final field = predictionData['final_subfield'] ?? 'an ICT field';
+      final job = predictionData['recommended_job'] ?? 'an ICT professional';
+      _messages[thinkingMessageIndex]['text'] =
+          'Based on what you shared, your answers align most with $field. A role to explore is $job.\n\nWould you like to try another career chat?';
+      _isComplete = true;
+    });
+  }
+
+  void _restartChat() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const GameScreen()),
+    );
   }
 
   Future<Map<String, dynamic>?> _fetchModelPrediction(
@@ -168,7 +149,6 @@ class _GameScreenState extends State<GameScreen>
   @override
   void dispose() {
     _controller.dispose();
-    _logoAnimationController.dispose();
     super.dispose();
   }
 
@@ -183,18 +163,13 @@ class _GameScreenState extends State<GameScreen>
             isBot ? MainAxisAlignment.start : MainAxisAlignment.end,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (isBot)
-            Padding(
-              padding: const EdgeInsets.only(right: 10.0),
-              child: Image.asset("assets/bgs/bot.png", width: 40, height: 40),
-            ),
           Flexible(
             child: Container(
               constraints: BoxConstraints(maxWidth: screenWidth * 0.7),
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: const Color(0xA88ECAE6),
-                borderRadius: BorderRadius.circular(40),
+                color: isBot ? Colors.white : const Color(0xFFDCEFF7),
+                borderRadius: BorderRadius.circular(22),
                 boxShadow: const [
                   BoxShadow(
                     color: Colors.black12,
@@ -205,16 +180,11 @@ class _GameScreenState extends State<GameScreen>
               ),
               child: Text(
                 message['text']!,
-                style: const TextStyle(color: Colors.black, fontSize: 20),
+                style: const TextStyle(color: Colors.black87, fontSize: 17),
                 softWrap: true,
               ),
             ),
           ),
-          if (!isBot)
-            Padding(
-              padding: const EdgeInsets.only(left: 10.0),
-              child: Image.asset("assets/bgs/user.png", width: 40, height: 40),
-            ),
         ],
       ),
     );
@@ -223,142 +193,145 @@ class _GameScreenState extends State<GameScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          image: DecorationImage(
-            image: AssetImage("assets/bgs/chatbg.png"),
-            fit: BoxFit.cover,
-          ),
-        ),
-        child: SafeArea(
-          child: Stack(
-            children: [
-              Column(
+      backgroundColor: const Color(0xFFF3F7F9),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 14),
+              child: Row(
                 children: [
-                  const SizedBox(height: 18),
-
-                  Center(
-                    child: AnimatedBuilder(
-                      animation: _logoAnimationController,
-                      builder: (context, child) {
-                        return Opacity(
-                          opacity: _logoOpacityAnimation.value,
-                          child: Transform.scale(
-                            scale: _logoScaleAnimation.value,
-                            child: child,
+                  IconButton(
+                    tooltip: 'Back to home',
+                    onPressed:
+                        () => Navigator.pushReplacement(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const StartScreen(),
                           ),
-                        );
-                      },
-                      child: Image.asset(
-                        'assets/bgs/logo.png',
-                        width: MediaQuery.of(context).size.width * 0.2,
-                      ),
-                    ),
+                        ),
+                    icon: const Icon(Icons.arrow_back),
                   ),
-
-                  const SizedBox(height: 20),
-
-                  Expanded(
-                    child:
-                        _showChat
-                            ? Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal:
-                                    MediaQuery.of(context).size.width * 0.1,
-                              ),
-                              child: Column(
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8.0,
-                                      vertical: 5.0,
-                                    ),
-                                    child: Text(
-                                      "Answer the questions as truthfully as you can.",
-                                      style: TextStyle(
-                                        color: const Color.fromARGB(
-                                          179,
-                                          0,
-                                          0,
-                                          0,
-                                        ),
-                                        fontSize: 24,
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Expanded(
-                                    child: ListView.builder(
-                                      itemCount: _messages.length,
-                                      itemBuilder: (context, index) {
-                                        return _buildMessage(_messages[index]);
-                                      },
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 70),
-                                    child: TextField(
-                                      controller: _controller,
-                                      onSubmitted: (_) => _submitAnswer(),
-                                      textAlign: TextAlign.justify,
-                                      maxLines: 1,
-                                      maxLength: 200, // <-- Add this line
-                                      decoration: InputDecoration(
-                                        hintText: 'Type your message...',
-                                        hintStyle: const TextStyle(
-                                          fontSize: 20,
-                                        ),
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              vertical: 30,
-                                              horizontal: 30,
-                                            ),
-                                        border: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        fillColor: Colors.white,
-                                        filled: true,
-                                        suffixIcon: IconButton(
-                                          icon: const Icon(Icons.arrow_forward),
-                                          onPressed: _submitAnswer,
-                                        ),
-                                        counterText:
-                                            '', // Optional: Hide the character counter below the field
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                            : const SizedBox.expand(),
+                  Image.asset('assets/bgs/logo.png', height: 42),
+                  const SizedBox(width: 12),
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'DecodeMe AI',
+                        style: TextStyle(
+                          color: Color(0xFF17324D),
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        'ICT career guide',
+                        style: TextStyle(
+                          color: Color(0xFF738596),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: _restartChat,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('New chat'),
                   ),
                 ],
               ),
-
-              Positioned(
-                top: 16,
-                left: 16,
-                child: IconButton(
-                  icon: const Icon(
-                    Icons.arrow_back,
-                    size: 32,
-                    color: Colors.black87,
-                  ),
-                  onPressed: () {
-                    Navigator.pushReplacement(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const StartScreen(),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+            ),
+            Expanded(
+              child:
+                  _showChat
+                      ? Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8.0,
+                                vertical: 5.0,
+                              ),
+                              child: Text(
+                                'Tell me what you enjoy and I’ll help you explore a career direction.',
+                                style: const TextStyle(
+                                  color: Color(0xFF52687A),
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Expanded(
+                              child: ListView.builder(
+                                itemCount: _messages.length,
+                                itemBuilder: (context, index) {
+                                  return _buildMessage(_messages[index]);
+                                },
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 18),
+                              child: TextField(
+                                controller: _controller,
+                                onSubmitted: (_) => _submitAnswer(),
+                                readOnly: _isThinking || _isComplete,
+                                maxLines: 3,
+                                minLines: 1,
+                                maxLength: 500,
+                                decoration: InputDecoration(
+                                  hintText:
+                                      _isComplete
+                                          ? 'Start a new chat to explore another path'
+                                          : _canRetry
+                                          ? 'Tap the arrow to retry your result'
+                                          : 'Write a message…',
+                                  hintStyle: const TextStyle(fontSize: 16),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    vertical: 16,
+                                    horizontal: 20,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                    borderSide: BorderSide.none,
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                    borderSide: BorderSide.none,
+                                  ),
+                                  fillColor: Colors.white,
+                                  filled: true,
+                                  suffixIcon: IconButton(
+                                    icon:
+                                        _isThinking
+                                            ? const SizedBox(
+                                              width: 20,
+                                              height: 20,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                            : Icon(
+                                              _canRetry
+                                                  ? Icons.refresh
+                                                  : Icons.arrow_upward,
+                                            ),
+                                    onPressed: _submitAnswer,
+                                  ),
+                                  counterText: '',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                      : const SizedBox.expand(),
+            ),
+          ],
         ),
       ),
     );
